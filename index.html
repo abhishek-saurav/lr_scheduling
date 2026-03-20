@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LR Scheduling — Parabola Race</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Syne:wght@400;600;700;800&display=swap');
+
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+
+:root{
+  --bg:#07080a;
+  --card:#0f1014;
+  --card2:#141418;
+  --border:rgba(255,255,255,0.06);
+  --border2:rgba(255,255,255,0.12);
+  --text:#f0ede6;
+  --muted:#5a5a60;
+  --mono:'JetBrains Mono',monospace;
+  --display:'Syne',sans-serif;
+  --red:#ff5555;
+  --amber:#ffb830;
+  --green:#3ddc84;
+  --blue:#5cc8ff;
+  --purple:#c084fc;
+}
+
+body{
+  background:var(--bg);
+  color:var(--text);
+  font-family:var(--mono);
+  min-height:100vh;
+  padding:2rem 1rem 4rem;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+}
+
+.hdr{text-align:center;margin-bottom:2rem;max-width:700px;}
+.hdr-tag{font-size:10px;letter-spacing:.2em;color:var(--amber);text-transform:uppercase;margin-bottom:10px;}
+.hdr h1{font-family:var(--display);font-size:clamp(22px,4vw,34px);font-weight:800;line-height:1.1;margin-bottom:8px;letter-spacing:-.02em;}
+.hdr h1 span{color:var(--amber);}
+.hdr p{font-size:12px;color:var(--muted);line-height:1.7;max-width:520px;margin:0 auto;}
+
+/* ── LR slider ── */
+.lr-strip{
+  width:100%;max-width:980px;
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:10px;
+  padding:16px 20px;
+  margin-bottom:1.25rem;
+  display:flex;align-items:center;gap:16px;flex-wrap:wrap;
+}
+.lr-strip-label{font-size:9px;letter-spacing:.15em;color:var(--muted);text-transform:uppercase;white-space:nowrap;}
+.lr-slider-wrap{flex:1;min-width:180px;}
+
+input#lrSlider{
+  -webkit-appearance:none;
+  width:100%;height:5px;border-radius:3px;outline:none;cursor:pointer;
+  background:linear-gradient(to right,var(--blue) 0%,var(--green) 28%,var(--amber) 55%,var(--red) 100%);
+}
+input#lrSlider::-webkit-slider-thumb{
+  -webkit-appearance:none;width:20px;height:20px;border-radius:50%;
+  background:var(--text);cursor:pointer;
+  border:3px solid var(--bg);box-shadow:0 0 0 2px var(--red);
+  transition:box-shadow .15s;
+}
+input#lrSlider::-webkit-slider-thumb:hover{box-shadow:0 0 0 3px var(--red);}
+input#lrSlider::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:var(--text);cursor:pointer;border:3px solid var(--bg);}
+
+.lr-ticks{display:flex;justify-content:space-between;margin-top:5px;}
+.lr-tick{font-size:8px;color:var(--muted);}
+
+.lr-readout{
+  background:var(--card2);border:1px solid var(--border2);
+  border-radius:8px;padding:8px 16px;text-align:center;min-width:115px;
+}
+.lr-readout-tag{font-size:8px;color:var(--muted);letter-spacing:.1em;margin-bottom:3px;}
+.lr-readout-num{font-size:22px;font-weight:700;color:var(--red);letter-spacing:-.02em;}
+
+.regime-badge{
+  padding:5px 12px;border-radius:20px;
+  font-size:10px;font-weight:500;border:1px solid;
+  white-space:nowrap;transition:all .3s;
+}
+
+/* ── controls ── */
+.ctrl-row{
+  width:100%;max-width:980px;
+  display:flex;align-items:center;gap:10px;
+  margin-bottom:1.25rem;flex-wrap:wrap;
+}
+.cbtn{
+  padding:8px 18px;border:1px solid var(--border2);
+  border-radius:6px;background:var(--card2);color:var(--text);
+  cursor:pointer;font-family:var(--mono);font-size:11px;transition:all .15s;
+}
+.cbtn:hover{border-color:var(--amber);color:var(--amber);}
+.cbtn.go{border-color:var(--amber);color:var(--amber);}
+.cbtn.go:hover{background:rgba(255,184,48,0.08);}
+.cbtn.pause-state{border-color:var(--green);color:var(--green);background:rgba(61,220,132,0.06);}
+.spd-wrap{display:flex;align-items:center;gap:8px;margin-left:auto;}
+.spd-lbl{font-size:10px;color:var(--muted);}
+input.srange{-webkit-appearance:none;width:80px;height:3px;border-radius:2px;background:var(--card2);outline:none;cursor:pointer;}
+input.srange::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:var(--amber);cursor:pointer;}
+
+/* ── 4 panels ── */
+.panels{
+  width:100%;max-width:980px;
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:10px;
+  margin-bottom:1.25rem;
+}
+.panel{
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:10px;
+  overflow:hidden;
+  transition:border-color .4s;
+}
+.panel.converged-panel{border-color:var(--green);}
+.panel.fixed-panel{border-color:rgba(255,85,85,0.25);}
+.panel.fixed-panel.converged-panel{border-color:var(--red);}
+
+/* convergence banner top of each panel */
+.p-banner{
+  padding:7px 10px;
+  font-size:10px;font-weight:700;
+  text-align:center;
+  letter-spacing:.04em;
+  min-height:32px;
+  display:flex;align-items:center;justify-content:center;gap:5px;
+  border-bottom:1px solid var(--border);
+  transition:all .3s;
+}
+.p-banner.waiting{color:var(--muted);}
+.p-banner.going{color:var(--amber);background:rgba(255,184,48,0.04);}
+.p-banner.done{color:var(--green);background:rgba(61,220,132,0.06);}
+.p-banner.done.fixed{color:var(--red);background:rgba(255,85,85,0.06);}
+.p-banner .chip{
+  padding:1px 7px;border-radius:3px;
+  font-size:9px;border:1px solid currentColor;opacity:.8;
+}
+
+.p-hdr{
+  padding:7px 11px;border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;
+}
+.p-title{font-size:9px;letter-spacing:.09em;color:var(--muted);text-transform:uppercase;}
+.p-dot{width:7px;height:7px;border-radius:50%;}
+
+canvas.pcv{display:block;width:100%;}
+
+.p-foot{
+  padding:7px 11px;border-top:1px solid var(--border);
+  display:grid;grid-template-columns:1fr 1fr;gap:5px;
+}
+.pf-cell{display:flex;flex-direction:column;gap:1px;}
+.pf-k{font-size:7px;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;}
+.pf-v{font-size:11px;font-weight:600;}
+
+/* ── loss chart ── */
+.loss-section{
+  width:100%;max-width:980px;
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:10px;overflow:hidden;
+  margin-bottom:1.25rem;
+}
+.loss-hdr{
+  padding:10px 16px;border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
+}
+.loss-hdr-title{font-size:9px;letter-spacing:.12em;color:var(--muted);text-transform:uppercase;}
+.loss-legend{display:flex;gap:12px;flex-wrap:wrap;}
+.leg{display:flex;align-items:center;gap:5px;font-size:9px;color:var(--muted);}
+.leg-line{width:14px;height:2.5px;border-radius:2px;display:inline-block;}
+canvas#lossChart{display:block;width:100%;height:150px;}
+
+/* ── insight ── */
+.insight{
+  width:100%;max-width:980px;
+  background:var(--card2);
+  border:1px solid var(--border);
+  border-left:3px solid var(--amber);
+  border-radius:0 8px 8px 0;
+  padding:13px 18px;
+  font-size:11px;color:var(--muted);line-height:1.65;
+}
+.insight strong{color:var(--text);font-weight:500;}
+
+@media(max-width:720px){
+  .panels{grid-template-columns:1fr 1fr;}
+}
+@media(max-width:440px){
+  .panels{grid-template-columns:1fr;}
+}
+</style>
+</head>
+<body>
+
+<div class="hdr">
+  <p class="hdr-tag">f(x) = x² · Gradient Descent Race</p>
+  <h1>Fixed LR vs <span>Scheduling</span> — side by side</h1>
+  <p>Set your fixed learning rate with the slider. All four methods start from the same point and race to the minimum. Animation pauses when each converges — the step count shows who wins.</p>
+</div>
+
+<!-- LR slider for fixed baseline -->
+<div class="lr-strip">
+  <span class="lr-strip-label">Fixed LR</span>
+  <div class="lr-slider-wrap">
+    <input type="range" id="lrSlider" min="0.01" max="1.99" step="0.01" value="0.08">
+    <div class="lr-ticks">
+      <span class="lr-tick">0.01 tiny</span>
+      <span class="lr-tick">0.50</span>
+      <span class="lr-tick">1.00</span>
+      <span class="lr-tick">1.99 chaos</span>
+    </div>
+  </div>
+  <div class="lr-readout">
+    <div class="lr-readout-tag">FIXED LR</div>
+    <div class="lr-readout-num" id="lr-disp">0.08</div>
+  </div>
+  <span class="regime-badge" id="regime-badge" style="color:var(--blue);border-color:var(--blue);">Very slow</span>
+</div>
+
+<!-- Run controls -->
+<div class="ctrl-row">
+  <button class="cbtn go" id="run-btn" onclick="toggleRun()">▶ Run all</button>
+  <button class="cbtn" onclick="doReset()">↺ Reset</button>
+  <div class="spd-wrap">
+    <span class="spd-lbl">Speed</span>
+    <input class="srange" type="range" min="1" max="10" value="4" step="1"
+           oninput="animSpeed=+this.value;document.getElementById('spd-val').textContent=this.value+'x'">
+    <span class="spd-lbl" id="spd-val">4x</span>
+  </div>
+</div>
+
+<!-- 4 parabola panels -->
+<div class="panels" id="panels-grid"></div>
+
+<!-- Shared loss chart -->
+<div class="loss-section">
+  <div class="loss-hdr">
+    <span class="loss-hdr-title">Loss f(x) over steps — all methods</span>
+    <div class="loss-legend" id="loss-legend"></div>
+  </div>
+  <canvas id="lossChart"></canvas>
+</div>
+
+<div class="insight" id="insight-box">
+  Drag the <strong>Fixed LR slider</strong> to change the baseline. Try <strong>0.08</strong> (too slow), <strong>0.50</strong> (moderate), <strong>1.20</strong> (overshooting). The scheduling methods adapt their LR automatically — watch how they consistently converge faster.
+</div>
+
+<script>
+/* ──────── parabola ──────── */
+const f  = x => x * x;
+const df = x => 2 * x;
+const CONV_THRESH = 0.005;
+const MAX_STEPS   = 140;
+const START_X     = 3.8;
+const XMN=-5.5, XMX=5.5, YMX=26;
+
+let fixedLR   = 0.08;
+let running   = false;
+let rafId     = null;
+let animSpeed = 4;
+let stepCount = 0;
+let lastTs    = 0;
+let allDone   = false;
+
+/* per-method state */
+let positions   = [];
+let lrStates    = [];
+let trails      = [];
+let lossHistory = [];
+let lrHistory   = [];
+let convAt      = [];
+
+/* canvas refs */
+let pCtxs=[], pW=[], pH=[];
+let lCtx, LW, LH;
+
+/* ──────── scheme defs ──────── */
+function makeSchemes(){
+  return [
+    {
+      id:'fixed', name:'Fixed LR', sub:'baseline', color:'#ff5555', isFixed:true,
+      init:()=>({}),
+      lr:(s,x,st)=>fixedLR,
+    },
+    {
+      id:'warmup_cosine', name:'Warmup+Cosine', sub:'decay', color:'#5cc8ff', isFixed:false,
+      init:()=>({}),
+      lr:(s,x,st)=>{
+        const warm=14, total=MAX_STEPS;
+        if(s<warm) return 0.02+(0.92-0.02)*(s/warm);
+        const p=(s-warm)/(total-warm);
+        return 0.92*0.5*(1+Math.cos(Math.PI*p));
+      },
+    },
+    {
+      id:'reduce_plateau', name:'ReduceLR', sub:'on plateau', color:'#ffb830', isFixed:false,
+      init:()=>({lr:0.88, patience:0, best:Infinity}),
+      lr:(s,x,st)=>{
+        const loss=f(x);
+        if(loss<st.best-1e-4){st.best=loss;st.patience=0;}
+        else st.patience++;
+        if(st.patience>=7){st.lr=Math.max(st.lr*0.45,0.001);st.patience=0;st.best=loss;}
+        return st.lr;
+      },
+    },
+    {
+      id:'onecycle', name:'One-Cycle', sub:'policy', color:'#3ddc84', isFixed:false,
+      init:()=>({}),
+      lr:(s,x,st)=>{
+        const peak=16, total=MAX_STEPS, mn=0.015, mx=0.92, fin=0.0001;
+        if(s<=peak) return mn+(mx-mn)*(s/peak);
+        const p=(s-peak)/(total-peak);
+        return fin+0.5*(mx-fin)*(1+Math.cos(Math.PI*p));
+      },
+    },
+  ];
+}
+
+let SCHEMES = makeSchemes();
+
+/* ──────── init state ──────── */
+function initState(){
+  positions   = SCHEMES.map(()=>START_X);
+  lrStates    = SCHEMES.map(s=>s.init());
+  trails      = SCHEMES.map(()=>[]);
+  lossHistory = SCHEMES.map(()=>[]);
+  lrHistory   = SCHEMES.map(()=>[]);
+  convAt      = SCHEMES.map(()=>-1);
+  stepCount   = 0;
+  allDone     = false;
+}
+
+/* ──────── canvas map helpers ──────── */
+function cX(x,W){ return (x-XMN)/(XMX-XMN)*W; }
+function cY(y,H){ return H-0.06*H-(Math.min(y,YMX)/YMX)*(H*0.86); }
+
+/* ──────── build DOM panels ──────── */
+function buildPanels(){
+  const grid=document.getElementById('panels-grid');
+  grid.innerHTML='';
+  pCtxs=[]; pW=[]; pH=[];
+
+  SCHEMES.forEach((sch,i)=>{
+    const div=document.createElement('div');
+    div.className='panel'+(sch.isFixed?' fixed-panel':'');
+    div.id='panel-'+i;
+    div.innerHTML=`
+      <div class="p-banner waiting" id="pb-${i}">
+        <span id="pb-txt-${i}">Waiting…</span>
+      </div>
+      <div class="p-hdr">
+        <span class="p-title">${sch.name} <span style="opacity:.5;">${sch.sub}</span></span>
+        <span class="p-dot" style="background:${sch.color};"></span>
+      </div>
+      <canvas class="pcv" id="cv-${i}" height="190"></canvas>
+      <div class="p-foot">
+        <div class="pf-cell"><span class="pf-k">x</span><span class="pf-v" id="pfx-${i}" style="color:${sch.color};">+${START_X.toFixed(3)}</span></div>
+        <div class="pf-cell"><span class="pf-k">loss</span><span class="pf-v" id="pfl-${i}">${f(START_X).toFixed(3)}</span></div>
+        <div class="pf-cell"><span class="pf-k">lr</span><span class="pf-v" id="pflr-${i}" style="color:${sch.color};">—</span></div>
+        <div class="pf-cell"><span class="pf-k">step</span><span class="pf-v" id="pfs-${i}">0</span></div>
+      </div>`;
+    grid.appendChild(div);
+  });
+
+  requestAnimationFrame(()=>{
+    SCHEMES.forEach((_,i)=>{
+      const cv=document.getElementById('cv-'+i);
+      const r=cv.parentElement.getBoundingClientRect();
+      pW[i]=r.width; pH[i]=190;
+      cv.width=pW[i]*devicePixelRatio; cv.height=pH[i]*devicePixelRatio;
+      cv.style.width=pW[i]+'px'; cv.style.height=pH[i]+'px';
+      const c=cv.getContext('2d'); c.scale(devicePixelRatio,devicePixelRatio);
+      pCtxs[i]=c;
+    });
+    buildLegend();
+    redrawAll();
+  });
+}
+
+/* ──────── draw one parabola panel ──────── */
+function drawPanel(i){
+  const ctx=pCtxs[i]; if(!ctx) return;
+  const W=pW[i], H=pH[i], col=SCHEMES[i].color;
+  ctx.clearRect(0,0,W,H);
+
+  // subtle grid
+  ctx.strokeStyle='rgba(255,255,255,0.025)';ctx.lineWidth=1;
+  for(let gx=XMN;gx<=XMX;gx+=2){
+    const x=cX(gx,W);ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+  }
+
+  // parabola fill
+  ctx.beginPath();
+  ctx.moveTo(cX(XMN,W),H); ctx.lineTo(cX(XMN,W),cY(f(XMN),H));
+  for(let s=1;s<=250;s++){
+    const nx=XMN+(XMX-XMN)*s/250;
+    ctx.lineTo(cX(nx,W),cY(f(nx),H));
+  }
+  ctx.lineTo(cX(XMX,W),H); ctx.closePath();
+  const fg=ctx.createLinearGradient(0,0,0,H);
+  fg.addColorStop(0,col+'1a'); fg.addColorStop(1,col+'04');
+  ctx.fillStyle=fg; ctx.fill();
+
+  // parabola line
+  ctx.beginPath(); ctx.moveTo(cX(XMN,W),cY(f(XMN),H));
+  for(let s=1;s<=250;s++){
+    const nx=XMN+(XMX-XMN)*s/250;
+    ctx.lineTo(cX(nx,W),cY(f(nx),H));
+  }
+  ctx.strokeStyle=col+'55'; ctx.lineWidth=1.5; ctx.stroke();
+
+  // axes
+  ctx.strokeStyle='rgba(255,255,255,0.07)';ctx.lineWidth=1;
+  const ax=cX(0,W), base=cY(0,H);
+  ctx.beginPath();ctx.moveTo(ax,0);ctx.lineTo(ax,H);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0,base);ctx.lineTo(W,base);ctx.stroke();
+
+  // minimum
+  ctx.beginPath();ctx.arc(ax,base,5,0,Math.PI*2);
+  ctx.fillStyle='rgba(61,220,132,0.75)';ctx.fill();
+  ctx.fillStyle='rgba(61,220,132,0.65)';ctx.font='8px JetBrains Mono,monospace';
+  ctx.textAlign='center';ctx.fillText('min',ax,base-8);ctx.textAlign='left';
+
+  // trail
+  const tr=trails[i];
+  for(let k=1;k<tr.length;k++){
+    const a=(k/tr.length)*0.7;
+    ctx.beginPath();
+    ctx.moveTo(cX(tr[k-1].x,W),cY(tr[k-1].y,H));
+    ctx.lineTo(cX(tr[k].x,W),cY(tr[k].y,H));
+    ctx.strokeStyle=`rgba(255,255,255,${a*0.25})`;ctx.lineWidth=1.5;ctx.stroke();
+    ctx.beginPath();ctx.arc(cX(tr[k-1].x,W),cY(tr[k-1].y,H),2.5,0,Math.PI*2);
+    ctx.fillStyle=col+Math.round(a*160).toString(16).padStart(2,'0');ctx.fill();
+  }
+
+  // current position
+  const cx=positions[i];
+  const cpx=cX(cx,W), cpy=cY(f(cx),H);
+
+  // arrow to next step
+  if(convAt[i]<0 && lrHistory[i].length>0){
+    const lr=lrHistory[i][lrHistory[i].length-1];
+    const nx=cx-lr*df(cx);
+    const clampedNx=Math.max(XMN,Math.min(XMX,nx));
+    const npx=cX(clampedNx,W), npy=cY(f(clampedNx),H);
+    if(Math.abs(nx-cx)>0.008){
+      ctx.beginPath();ctx.moveTo(cpx,cpy);ctx.lineTo(npx,npy);
+      ctx.strokeStyle=col+'60';ctx.lineWidth=1.5;ctx.setLineDash([3,3]);ctx.stroke();ctx.setLineDash([]);
+      const ang=Math.atan2(npy-cpy,npx-cpx);
+      ctx.beginPath();
+      ctx.moveTo(npx,npy);
+      ctx.lineTo(npx-7*Math.cos(ang-.4),npy-7*Math.sin(ang-.4));
+      ctx.lineTo(npx-7*Math.cos(ang+.4),npy-7*Math.sin(ang+.4));
+      ctx.closePath();ctx.fillStyle=col+'80';ctx.fill();
+
+      // Δx
+      const dx=Math.abs(clampedNx-cx);
+      ctx.fillStyle='rgba(255,255,255,0.35)';ctx.font='7px JetBrains Mono,monospace';
+      ctx.textAlign='center';
+      ctx.fillText('Δ'+dx.toFixed(3),(cpx+npx)/2,Math.min(cpy,npy)-7);
+      ctx.textAlign='left';
+    }
+  }
+
+  // gradient label
+  ctx.fillStyle='rgba(255,255,255,0.28)';ctx.font='7px JetBrains Mono,monospace';
+  ctx.textAlign='center';ctx.fillText('∇='+df(cx).toFixed(2),cpx,cpy-18);ctx.textAlign='left';
+
+  // live LR bar (right edge)
+  const lr=lrHistory[i].length>0?lrHistory[i][lrHistory[i].length-1]:SCHEMES[i].lr(0,cx,{});
+  const maxLRBar=1.0, barH2=Math.min(1,lr/maxLRBar)*(H*0.65), barX=W-14;
+  ctx.fillStyle='rgba(255,255,255,0.04)';ctx.fillRect(barX,H*0.15,8,H*0.65);
+  ctx.fillStyle=col+'88';ctx.fillRect(barX,H*0.15+H*0.65-barH2,8,barH2);
+  ctx.fillStyle='rgba(255,255,255,0.2)';ctx.font='7px JetBrains Mono,monospace';
+  ctx.save();ctx.translate(barX+4,H*0.52);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText('LR',0,0);ctx.restore();ctx.textAlign='left';
+
+  // ball
+  ctx.beginPath();ctx.arc(cpx,cpy,12,0,Math.PI*2);ctx.fillStyle=col+'14';ctx.fill();
+  ctx.beginPath();ctx.arc(cpx,cpy,6,0,Math.PI*2);ctx.fillStyle=col;ctx.fill();
+  ctx.strokeStyle=col+'50';ctx.lineWidth=2;ctx.stroke();
+
+  // convergence rings
+  if(convAt[i]>=0){
+    ctx.beginPath();ctx.arc(cpx,cpy,14,0,Math.PI*2);ctx.strokeStyle=col+'55';ctx.lineWidth=2;ctx.stroke();
+    ctx.beginPath();ctx.arc(cpx,cpy,20,0,Math.PI*2);ctx.strokeStyle=col+'25';ctx.lineWidth=1.5;ctx.stroke();
+    // converged label on ball
+    ctx.fillStyle=col;ctx.font='700 8px JetBrains Mono,monospace';
+    ctx.textAlign='center';ctx.fillText('✓',cpx,cpy+3);ctx.textAlign='left';
+  }
+
+  // overshoot / diverge label for fixed large LR
+  if(SCHEMES[i].isFixed && fixedLR>=1.0 && stepCount>3 && convAt[i]<0){
+    ctx.fillStyle='rgba(255,85,85,0.9)';ctx.font='700 9px JetBrains Mono,monospace';
+    ctx.textAlign='center';ctx.fillText(fixedLR>=1.8?'DIVERGING':'OVERSHOOT',W/2,16);ctx.textAlign='left';
+  }
+}
+
+/* ──────── draw shared loss chart ──────── */
+function drawLossChart(){
+  const ctx=lCtx; if(!ctx) return;
+  const W=LW, H=LH;
+  ctx.clearRect(0,0,W,H);
+  const PAD={t:12,r:14,b:26,l:38};
+  const IW=W-PAD.l-PAD.r, IH=H-PAD.t-PAD.b;
+
+  let maxL=f(START_X)*1.05;
+  lossHistory.forEach(arr=>arr.forEach(v=>{if(v>maxL&&v<60)maxL=v;}));
+
+  // grid
+  ctx.strokeStyle='rgba(255,255,255,0.04)';ctx.lineWidth=1;
+  [0,.25,.5,.75,1].forEach(v=>{
+    const y=PAD.t+IH*(1-v);
+    ctx.beginPath();ctx.moveTo(PAD.l,y);ctx.lineTo(PAD.l+IW,y);ctx.stroke();
+    ctx.fillStyle='rgba(255,255,255,0.18)';ctx.font='7px JetBrains Mono,monospace';
+    ctx.textAlign='right';ctx.fillText((maxL*v).toFixed(1),PAD.l-3,y+3);ctx.textAlign='left';
+  });
+  ctx.strokeStyle='rgba(255,255,255,0.07)';ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(PAD.l,PAD.t);ctx.lineTo(PAD.l,PAD.t+IH);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(PAD.l,PAD.t+IH);ctx.lineTo(PAD.l+IW,PAD.t+IH);ctx.stroke();
+  [0,20,40,60,80,100,120,140].forEach(s=>{
+    if(s>MAX_STEPS) return;
+    const x=PAD.l+IW*(s/MAX_STEPS);
+    ctx.fillStyle='rgba(255,255,255,0.18)';ctx.font='7px JetBrains Mono,monospace';
+    ctx.textAlign='center';ctx.fillText(s,x,PAD.t+IH+12);
+  });
+  ctx.fillStyle='rgba(255,255,255,0.2)';ctx.font='7px JetBrains Mono,monospace';
+  ctx.textAlign='center';ctx.fillText('steps',PAD.l+IW/2,H-4);ctx.textAlign='left';
+
+  // lines
+  lossHistory.forEach((arr,i)=>{
+    if(arr.length<2) return;
+    const col=SCHEMES[i].color;
+    ctx.beginPath();
+    arr.forEach((v,s)=>{
+      const x=PAD.l+IW*(s/MAX_STEPS);
+      const y=PAD.t+IH*(1-Math.min(v,maxL)/maxL);
+      s===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+    });
+    ctx.strokeStyle=col;
+    ctx.lineWidth=i===0?1.5:2.5;
+    if(i===0) ctx.setLineDash([5,3]);
+    ctx.stroke(); ctx.setLineDash([]);
+
+    // convergence marker
+    const ca=convAt[i];
+    if(ca>=0 && ca<arr.length){
+      const mx=PAD.l+IW*(ca/MAX_STEPS);
+      const my=PAD.t+IH*(1-Math.min(arr[ca],maxL)/maxL);
+      // vertical line
+      ctx.beginPath();ctx.moveTo(mx,PAD.t);ctx.lineTo(mx,PAD.t+IH);
+      ctx.strokeStyle=col+'50';ctx.lineWidth=1;ctx.setLineDash([2,3]);ctx.stroke();ctx.setLineDash([]);
+      // dot
+      ctx.beginPath();ctx.arc(mx,my,4,0,Math.PI*2);
+      ctx.fillStyle=col;ctx.fill();
+      ctx.strokeStyle='rgba(255,255,255,0.35)';ctx.lineWidth=1.5;ctx.stroke();
+      // step label
+      ctx.fillStyle=col+'cc';ctx.font='700 8px JetBrains Mono,monospace';
+      ctx.textAlign='center';
+      const offset=i===0?-10:6+i*14;
+      ctx.fillText('s='+ca,mx,PAD.t+offset);
+      ctx.textAlign='left';
+    }
+  });
+}
+
+/* ──────── update banners ──────── */
+function updateBanners(){
+  SCHEMES.forEach((sch,i)=>{
+    const pb=document.getElementById('pb-'+i);
+    const txt=document.getElementById('pb-txt-'+i);
+    if(convAt[i]>=0){
+      pb.className='p-banner done'+(sch.isFixed?' fixed':'');
+      if(sch.isFixed){
+        // compare to best scheduling
+        const bestSched=Math.min(...convAt.filter((_,j)=>!SCHEMES[j].isFixed&&convAt[j]>=0));
+        const diff=isFinite(bestSched)?convAt[i]-bestSched:0;
+        const slower=diff>0;
+        txt.innerHTML=fixedLR>=1.0
+          ?`✗ Stuck — LR ${fixedLR.toFixed(2)} ${fixedLR>=1.8?'diverged':'oscillating'}`
+          :`⚑ Step ${convAt[i]}`+(isFinite(bestSched)&&slower?` <span class="chip">+${diff} vs best</span>`:'');
+      } else {
+        const baseDone=convAt[0]>=0;
+        const faster=baseDone&&convAt[i]<convAt[0];
+        const diff=baseDone?Math.abs(convAt[0]-convAt[i]):0;
+        txt.innerHTML=`✓ Step ${convAt[i]}`+(faster&&diff>0?` <span class="chip">${diff} faster</span>`:'');
+      }
+      document.getElementById('panel-'+i).classList.add('converged-panel');
+    } else if(stepCount>0){
+      pb.className='p-banner going';
+      txt.textContent='● step '+stepCount;
+    } else {
+      pb.className='p-banner waiting';
+      txt.textContent='Waiting…';
+    }
+  });
+}
+
+/* ──────── update footer stats ──────── */
+function updateFooters(){
+  SCHEMES.forEach((sch,i)=>{
+    const x=positions[i];
+    const lr=lrHistory[i].length>0?lrHistory[i][lrHistory[i].length-1]:sch.lr(0,x,{});
+    document.getElementById('pfx-'+i).textContent=(x>=0?'+':'')+x.toFixed(4);
+    document.getElementById('pfl-'+i).textContent=f(x).toFixed(4);
+    document.getElementById('pflr-'+i).textContent=lr.toFixed(5);
+    document.getElementById('pfs-'+i).textContent=convAt[i]>=0?convAt[i]:stepCount;
+  });
+}
+
+/* ──────── step all ──────── */
+function stepAll(){
+  let anyActive=false;
+  SCHEMES.forEach((sch,i)=>{
+    if(convAt[i]>=0) return;
+    const x=positions[i];
+    const lr=sch.lr(stepCount,x,lrStates[i]);
+    const nx=x-lr*df(x);
+    trails[i].push({x,y:f(x)});
+    if(trails[i].length>MAX_STEPS+5) trails[i].shift();
+    positions[i]=nx;
+    lossHistory[i].push(f(nx));
+    lrHistory[i].push(lr);
+    if(Math.abs(nx)<CONV_THRESH) convAt[i]=stepCount+1;
+    anyActive=true;
+  });
+  stepCount++;
+  if(!anyActive||stepCount>=MAX_STEPS){
+    SCHEMES.forEach((_,i)=>{if(convAt[i]<0) convAt[i]=MAX_STEPS;});
+    allDone=true;
+  }
+}
+
+/* ──────── redraw everything ──────── */
+function redrawAll(){
+  SCHEMES.forEach((_,i)=>drawPanel(i));
+  drawLossChart();
+  updateBanners();
+  updateFooters();
+  updateInsight();
+}
+
+/* ──────── insight text ──────── */
+function updateInsight(){
+  const done=convAt.every(c=>c>=0);
+  const el=document.getElementById('insight-box');
+  if(!done){
+    el.innerHTML=`Drag the <strong>Fixed LR slider</strong> to change the baseline. Try <strong>0.08</strong> (too slow), <strong>0.50</strong> (moderate), <strong>1.20</strong> (overshooting). The scheduling methods adapt automatically — watch them consistently converge faster and in fewer steps.`;
+    return;
+  }
+  const validConv=convAt.map((c,i)=>({c,i})).filter(({c,i})=>c<MAX_STEPS);
+  if(!validConv.length){el.innerHTML=`Fixed LR <strong>${fixedLR.toFixed(2)}</strong> caused oscillation / divergence. The scheduling methods still converged successfully by adapting their step sizes.`;return;}
+  const best=validConv.reduce((a,b)=>a.c<b.c?a:b);
+  const fixed=convAt[0];
+  const bestSched=Math.min(...convAt.slice(1).filter(c=>c<MAX_STEPS));
+  if(fixedLR>=1.0){
+    el.innerHTML=`Fixed LR <strong>${fixedLR.toFixed(2)}</strong> — <strong style="color:var(--red);">never converged</strong>. All three scheduling methods found the minimum despite starting from the same point. This is the core value of scheduling: resilience to LR choice.`;
+  } else {
+    el.innerHTML=`Fixed LR <strong>${fixedLR.toFixed(2)}</strong> converged at step <strong>${fixed}</strong>. Best scheduling method: <strong>${SCHEMES[best.i].name}</strong> at step <strong>${best.c}</strong> — that's <strong style="color:var(--green);">${fixed-best.c} steps fewer</strong>. Scheduling adapts the LR to the geometry of the loss surface, making each step optimally sized.`;
+  }
+}
+
+/* ──────── animation loop ──────── */
+function loop(ts){
+  if(!running){rafId=null;return;}
+  const interval=Math.max(14,100/animSpeed);
+  if(ts-lastTs>interval){
+    stepAll();
+    redrawAll();
+    lastTs=ts;
+    if(allDone){
+      running=false;
+      document.getElementById('run-btn').textContent='▶ Run all';
+      document.getElementById('run-btn').classList.remove('pause-state');
+      rafId=null;return;
+    }
+  }
+  rafId=requestAnimationFrame(loop);
+}
+
+function toggleRun(){
+  if(allDone){doReset();return;}
+  running=!running;
+  const btn=document.getElementById('run-btn');
+  btn.textContent=running?'⏸ Pause':'▶ Run all';
+  btn.classList.toggle('pause-state',running);
+  if(running){lastTs=0;requestAnimationFrame(loop);}
+  else if(rafId){cancelAnimationFrame(rafId);rafId=null;}
+}
+
+function doReset(){
+  running=false;
+  if(rafId){cancelAnimationFrame(rafId);rafId=null;}
+  document.getElementById('run-btn').textContent='▶ Run all';
+  document.getElementById('run-btn').classList.remove('pause-state');
+  SCHEMES=makeSchemes();
+  initState();
+  SCHEMES.forEach((_,i)=>document.getElementById('panel-'+i)?.classList.remove('converged-panel'));
+  redrawAll();
+}
+
+/* ──────── regime label for slider ──────── */
+function getRegime(lr){
+  if(lr<0.05)  return {t:'Very slow',c:'var(--blue)'};
+  if(lr<0.30)  return {t:'Slow',c:'var(--blue)'};
+  if(lr<0.90)  return {t:'Converging',c:'var(--green)'};
+  if(lr<1.00)  return {t:'Fast',c:'var(--green)'};
+  if(lr<1.20)  return {t:'Oscillating',c:'var(--amber)'};
+  if(lr<1.80)  return {t:'Overshooting',c:'var(--amber)'};
+               return {t:'Diverging!',c:'var(--red)'};
+}
+function syncRegime(){
+  const r=getRegime(fixedLR);
+  const el=document.getElementById('regime-badge');
+  el.textContent=r.t;el.style.color=r.c;el.style.borderColor=r.c;
+}
+
+/* ──────── slider ──────── */
+document.getElementById('lrSlider').addEventListener('input',function(){
+  fixedLR=+this.value;
+  document.getElementById('lr-disp').textContent=fixedLR.toFixed(2);
+  syncRegime();
+  doReset();
+});
+
+/* ──────── legend ──────── */
+function buildLegend(){
+  const el=document.getElementById('loss-legend');
+  el.innerHTML=SCHEMES.map((s,i)=>
+    `<span class="leg">
+       <span class="leg-line" style="background:${s.color};${i===0?'opacity:.6;':''}"></span>
+       ${s.name}${i===0?' (fixed)':''}
+     </span>`
+  ).join('');
+}
+
+/* ──────── loss chart init ──────── */
+function initLossChart(){
+  const cv=document.getElementById('lossChart');
+  const r=cv.parentElement.getBoundingClientRect();
+  LW=r.width; LH=150;
+  cv.width=LW*devicePixelRatio; cv.height=LH*devicePixelRatio;
+  cv.style.width=LW+'px'; cv.style.height=LH+'px';
+  lCtx=cv.getContext('2d'); lCtx.scale(devicePixelRatio,devicePixelRatio);
+}
+
+/* ──────── resize ──────── */
+window.addEventListener('resize',()=>{
+  initLossChart();
+  SCHEMES.forEach((_,i)=>{
+    const cv=document.getElementById('cv-'+i); if(!cv) return;
+    const r=cv.parentElement.getBoundingClientRect();
+    pW[i]=r.width; pH[i]=190;
+    cv.width=pW[i]*devicePixelRatio; cv.height=pH[i]*devicePixelRatio;
+    cv.style.width=pW[i]+'px'; cv.style.height=pH[i]+'px';
+    const c=cv.getContext('2d'); c.scale(devicePixelRatio,devicePixelRatio); pCtxs[i]=c;
+  });
+  redrawAll();
+});
+
+/* ──────── init ──────── */
+SCHEMES=makeSchemes();
+initState();
+requestAnimationFrame(()=>{
+  initLossChart();
+  buildPanels();
+  syncRegime();
+});
+</script>
+</body>
+</html>
